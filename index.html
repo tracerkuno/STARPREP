@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>StarPrep — STAR &amp; PREP Arcade</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath fill='%23FFE156' d='M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z'/%3E%3C/svg%3E">
 
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -23,41 +24,74 @@
 </div>
 
 <div id="loginScreen" class="login-wrap" style="display:none;">
-  <div class="login-card"><div class="brand-mark" aria-hidden="true">S<span>✦</span></div><span class="eyebrow">YOUR COMMUNICATION ARCADE</span>
-  <h1 class="px">STARPREP</h1>
-  <p>Turn interview practice into a game. Sharpen your answers, build confidence, and level up your communication skills.</p>
+  <h1 class="px"><span class="logo" data-icon="star"></span>STARPREP</h1>
+  <p>Beat the clock. Build your combo. Pick the sentence that actually belongs in each step of STAR or PREP.</p>
   <button class="gbtn" id="googleBtn">
     <svg viewBox="0 0 48 48"><path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.9 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.1 8 3l6-6C34.6 5.1 29.6 3 24 3 12.4 3 3 12.4 3 24s9.4 21 21 21 21-9.4 21-21c0-1.4-.1-2.7-.4-3.5z"/><path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.6 16 19 13 24 13c3.1 0 5.8 1.1 8 3l6-6C34.6 5.1 29.6 3 24 3c-7.3 0-13.6 4.1-16.7 10.1z"/><path fill="#4CAF50" d="M24 45c5.4 0 10.3-2.1 14-5.5l-6.4-5.4C29.6 35.6 27 36.5 24 36.5c-5.3 0-9.7-3.4-11.3-8.1l-6.6 5.1C9.5 40.6 16.2 45 24 45z"/><path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-1.1 3-3.3 5.3-6 6.8l6.4 5.4C39.9 37.6 45 31.5 45 24c0-1.4-.1-2.7-.4-3.5z"/></svg>
     Continue with Google
-    </button><p class="login-note">Sign in to save your runs and track your progress.</p></div>
+  </button>
 </div>
 
 <div id="app" style="display:none;">
-  <header><div class="brand-lockup"><div class="brand-mark small" aria-hidden="true">S<span>✦</span></div><div><h1 class="px">STARPREP</h1><span class="brand-caption">SPEAK WITH PURPOSE</span></div></div>
+  <header>
+    <h1 class="px"><span class="logo" data-icon="star"></span>STARPREP</h1>
     <div class="who"><div id="whoName"></div><button id="signOutBtn">Sign out</button></div>
   </header>
 
   <nav>
     <button data-view="home" class="active">HOME</button>
+    <button data-view="profile">PROFILE</button>
     <button data-view="progress">MY RUNS</button>
     <button data-view="leaderboard">TOP SCORES</button>
   </nav>
 
   <main>
-    <section id="home" class="view active"><div class="home-hero"><div class="hero-copy"><span class="eyebrow">READY PLAYER ONE?</span><h2>Build answers.<br><em>Build confidence.</em></h2><p>Practice the STAR and PREP methods through quick challenges and strategic game modes.</p></div><div class="hero-art" aria-hidden="true"><div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="hero-star">✦</div><div class="hero-chip chip-star">STAR</div><div class="hero-chip chip-prep">PREP</div></div></div><div class="section-heading"><div><span class="eyebrow">CHOOSE YOUR CHALLENGE</span><p class="lede">Choose a game mode.</p></div><span class="section-spark">✳</span></div>
-      <div class="scn" id="homeQuickPlay">
+    <section id="home" class="view active">
+      <p class="lede">Choose a game mode.</p>
+      <div class="scn game" id="homeQuickPlay">
+        <div class="gicon" data-icon="quick"></div>
+        <div class="gtext">
         <span class="tag">Multiple choice quiz · <span class="pill">ALL LEVELS</span></span>
         <h3>Quick Play</h3>
         <p>Pick the best sentence for each STAR/PREP step, beat the clock, build your combo.</p>
+        </div>
       </div>
-      <div class="scn" id="homeTowerDefense">
-        <span class="tag">Survival mode · <span class="pill">NEW</span></span>
+      <div class="scn game" id="homeStepRush">
+        <div class="gicon" data-icon="steprush"></div>
+        <div class="gtext">
+        <span class="tag">Arcade sorter</span>
+        <h3>Step Rush</h3>
+        <p>Sentences fall from the sky — tap the STAR or PREP step each one belongs to before it hits the floor. Three lives, and it speeds up.</p>
+        </div>
+      </div>
+      <div class="scn game" id="homeWhack">
+        <div class="gicon" data-icon="whack"></div>
+        <div class="gtext">
+        <span class="tag">Reflex game</span>
+        <h3>Whack-a-Step</h3>
+        <p>Sentences pop up like moles — whack only the ones that belong to the target step and dodge the rest. 45 seconds, build your combo.</p>
+        </div>
+      </div>
+      <div class="scn game" id="homeOrderUp">
+        <div class="gicon" data-icon="order"></div>
+        <div class="gtext">
+        <span class="tag">Puzzle race</span>
+        <h3>Order Up</h3>
+        <p>A full answer arrives scrambled — tap the sentences in the right order before the clock runs out. Decoys sneak in as you go.</p>
+        </div>
+      </div>
+      <div class="scn game" id="homeTowerDefense">
+        <div class="gicon" data-icon="tower"></div>
+        <div class="gtext">
+        <span class="tag">Survival mode</span>
         <h3>Tower Defense</h3>
         <p>Defend your tower across waves of enemies — the best answer deals full damage, the 2nd-best deals less, anything else lets the enemy strike back.</p>
+        </div>
       </div>
     </section>
 
-    <section id="pick" class="view"><div class="page-heading"><span class="eyebrow">PRACTICE ARENA</span><h2>Choose your scenario</h2><p class="lede">Pick a challenge and show what you can do.</p></div>
+    <section id="pick" class="view">
+      <p class="lede">Choose a level to play.</p>
       <button class="ghost backhome" style="margin-bottom:16px;">BACK TO MENU</button>
       <div id="scnList"></div>
     </section>
@@ -85,12 +119,30 @@
       <button class="ghost" id="toLeaderboard">VIEW TOP SCORES</button>
     </section>
 
-    <section id="progress" class="view"><div class="page-heading"><span class="eyebrow">YOUR JOURNEY</span><h2>My runs</h2><p class="lede">Every run you've played, saved to your account.</p></div>
+    <section id="progress" class="view">
+      <p class="lede">Every run you've played, saved to your account.</p>
       <div id="progTable"></div>
     </section>
 
-    <section id="leaderboard" class="view"><div class="page-heading"><span class="eyebrow">THE HALL OF FAME</span><h2>Top scores</h2><p class="lede">Total XP across all runs — everyone signed in.</p></div>
+    <section id="leaderboard" class="view">
+      <p class="lede">Total XP across all runs — everyone signed in.</p>
       <div id="lbTable"></div>
+    </section>
+
+    <section id="steprush" class="view">
+      <div id="srRoot"></div>
+    </section>
+
+    <section id="whack" class="view">
+      <div id="wkRoot"></div>
+    </section>
+
+    <section id="orderup" class="view">
+      <div id="ouRoot"></div>
+    </section>
+
+    <section id="profile" class="view">
+      <div id="profileRoot"></div>
     </section>
 
     <section id="towerdefense" class="view">
