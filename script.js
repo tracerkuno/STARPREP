@@ -83,7 +83,140 @@ const STEP_HINTS = {
   "Point (restated)": "Say your stand again to close the loop.",
 };
 const STEP_SECONDS = 12;
-const LEVELS = [ { min: 0, name: "Rookie" }, { min: 150, name: "Communicator" }, { min: 400, name: "Pro Speaker" }, { min: 800, name: "StarPrep Master" } ];
+// ---- XP + levels: reaching level n needs 50·n·(n−1) total XP (L2 = 100, L3 = 300, L4 = 600, L5 = 1000 …)
+const xpForLevel = (n) => 50 * n * (n - 1);
+function levelOf(xp) { let l = 1; while (xp >= xpForLevel(l + 1)) l++; return l; }
+function levelTitle(l) { return l >= 8 ? "StarPrep Master" : l >= 5 ? "Pro Speaker" : l >= 3 ? "Communicator" : "Rookie"; }
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+// Avatar: custom photo → Google photo → coloured initial. Only data:/https: sources are accepted.
+function avatarHtml(p, size) {
+  const src = p.photo || p.googlePhoto || "";
+  const safe = typeof src === "string" && (src.startsWith("data:image/") || src.startsWith("https://"));
+  if (safe) return `<img class="avatar" style="width:${size}px;height:${size}px" src="${esc(src)}" alt="" referrerpolicy="no-referrer">`;
+  const initial = esc((p.name || "?").trim().charAt(0).toUpperCase() || "?");
+  return `<div class="avatar ph" style="width:${size}px;height:${size}px;font-size:${Math.round(size / 2.3)}px">${initial}</div>`;
+}
+
+/* ============================================================
+   PROFILE + XP storage
+   Signed in → Firestore players/{uid}.  No Firebase (prototype) → this device only.
+   Photos are shrunk to a 128px square and stored as a small data URL
+   (no Firebase Storage needed).
+   ============================================================ */
+const LOCAL_PROFILE_KEY = "starprep_profile";
+function localProfile() { try { return JSON.parse(localStorage.getItem(LOCAL_PROFILE_KEY) || "{}"); } catch (e) { return {}; } }
+function saveLocalProfile(p) { try { localStorage.setItem(LOCAL_PROFILE_KEY, JSON.stringify(p)); } catch (e) {} }
+
+async function profileLoad() {
+  const u = state.user || {};
+  const base = { name: u.displayName || "Player", googlePhoto: u.photoURL || "", photo: "", totalScore: 0, runs: 0 };
+  if (db && state.user) {
+    try {
+      const doc = await db.collection("players").doc(u.uid).get();
+      if (doc.exists) return { ...base, ...doc.data() };
+    } catch (e) { console.error("Profile load failed:", e); }
+    return base;
+  }
+  return { ...base, ...localProfile() };
+}
+
+async function profileSave(fields) {
+  if (db && state.user) {
+    await db.collection("players").doc(state.user.uid).set(
+      { name: state.user.displayName, googlePhoto: state.user.photoURL || "", ...fields }, { merge: true });
+  } else {
+    saveLocalProfile({ ...localProfile(), ...fields });
+  }
+}
+
+// Adds XP after a run and fires the level-up effect. Resolves to { prevXp, newXp } (or null on failure).
+async function awardXp(gain) {
+  const u = state.user;
+  if (!u) return null;
+  let prevXp = 0, newXp = 0;
+  try {
+    if (db) {
+      const ref = db.collection("players").doc(u.uid);
+      await db.runTransaction(async (tx) => {
+        const doc = await tx.get(ref);
+        const d = doc.exists ? doc.data() : {};
+        prevXp = d.totalScore || 0;
+        newXp = prevXp + gain;
+        tx.set(ref, { name: u.displayName, googlePhoto: u.photoURL || "", totalScore: newXp, runs: (d.runs || 0) + 1,
+          updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+      });
+    } else {
+      const p = localProfile();
+      prevXp = p.totalScore || 0;
+      newXp = prevXp + gain;
+      saveLocalProfile({ ...p, totalScore: newXp, runs: (p.runs || 0) + 1 });
+    }
+  } catch (err) { console.error("XP update failed:", err); return null; }
+  if (levelOf(newXp) > levelOf(prevXp)) { popup("LEVEL UP!", "good"); sfx("levelup"); }
+  return { prevXp, newXp };
+}
+
+function resizeToDataUrl(file, size) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    const url = URL.createObjectURL(file);
+    img.onload = () => {
+      const c = document.createElement("canvas");
+      c.width = c.height = size;
+      const s = Math.min(img.width, img.height);
+      c.getContext("2d").drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, size, size);
+      URL.revokeObjectURL(url);
+      resolve(c.toDataURL("image/jpeg", 0.82));
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error("Could not read that image")); };
+    img.src = url;
+  });
+}
+
+async function renderProfile() {
+  const root = $("#profileRoot");
+  root.innerHTML = '<div class="empty">Loading…</div>';
+  const p = await profileLoad();
+  const xp = p.totalScore || 0, lv = levelOf(xp);
+  const cur = xpForLevel(lv), next = xpForLevel(lv + 1);
+  const pct = Math.min(100, Math.round(((xp - cur) / (next - cur)) * 100));
+  root.innerHTML = `
+    <div class="prof-card">
+      ${avatarHtml(p, 96)}
+      <div>
+        <div class="prof-name">${esc(p.name || "Player")}</div>
+        <div class="prof-level px">LV ${lv} · ${esc(levelTitle(lv)).toUpperCase()}</div>
+      </div>
+    </div>
+    <div class="xpbar"><div class="xpfill" style="width:${pct}%"></div></div>
+    <div class="xptext">${xp - cur} / ${next - cur} XP to Level ${lv + 1} · Total XP ${xp} · Runs played ${p.runs || 0}</div>
+    <div class="prof-actions">
+      <label class="pbtn">CHANGE PHOTO<input type="file" id="photoInput" accept="image/*" hidden></label>
+      <button type="button" class="pbtn" id="photoReset">USE DEFAULT PHOTO</button>
+    </div>
+    <p id="photoMsg" class="protonote"></p>`;
+  $("#photoInput").addEventListener("change", onPhotoPicked);
+  $("#photoReset").addEventListener("click", async () => { await profileSave({ photo: "" }); renderProfile(); });
+}
+
+async function onPhotoPicked(e) {
+  const file = e.target.files && e.target.files[0];
+  const msg = $("#photoMsg");
+  if (!file) return;
+  if (!file.type.startsWith("image/")) { msg.textContent = "Please choose an image file."; return; }
+  try {
+    msg.textContent = "Saving…";
+    const photo = await resizeToDataUrl(file, 128);
+    await profileSave({ photo });
+    await renderProfile();
+    $("#photoMsg").textContent = "Photo updated — it now shows on the leaderboard too.";
+  } catch (err) {
+    console.error(err);
+    msg.textContent = "Couldn't save that photo. Try a different image.";
+  }
+}
 
 const isPlaceholder = !firebaseConfig.apiKey || firebaseConfig.apiKey.includes("REPLACE_ME");
 if (isPlaceholder) document.getElementById("configWarning").style.display = "block";
@@ -96,15 +229,21 @@ try {
 } catch (e) { console.error("Firebase init failed:", e); }
 
 const state = { scenario: null, choices: [], stepIndex: 0, combo: 0, runScore: 0, timer: null, timeLeft: STEP_SECONDS, user: null };
+const gameRuns = { qp: 0, td: 0, sr: 0, wk: 0, ou: 0 }; // bumped when a game is left or restarted so its old timers stop themselves
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => document.querySelectorAll(s);
 const shuffle = (arr) => { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
 function showView(id) {
+  if (id !== "build") gameRuns.qp++;
+  if (id !== "towerdefense") gameRuns.td++;
+  if (id !== "steprush") gameRuns.sr++;
+  if (id !== "whack") gameRuns.wk++;
+  if (id !== "orderup") gameRuns.ou++;
   $$(".view").forEach((v) => v.classList.remove("active"));
   $("#" + id).classList.add("active");
   $$("nav button").forEach((b) => b.classList.remove("active"));
-  const navId = ["progress", "leaderboard"].includes(id) ? id : "home";
+  const navId = ["profile", "progress", "leaderboard"].includes(id) ? id : "home";
   $(`nav button[data-view="${navId}"]`)?.classList.add("active");
 }
 
@@ -120,11 +259,7 @@ function popup(text, kind) {
   document.body.appendChild(p);
   setTimeout(() => p.remove(), 700);
 }
-function levelFor(xp) {
-  let cur = LEVELS[0];
-  for (const l of LEVELS) if (xp >= l.min) cur = l;
-  return cur.name;
-}
+function levelFor(xp) { const l = levelOf(xp); return `Lv ${l} · ${levelTitle(l)}`; }
 
 function renderScenarios() {
   const wrap = $("#scnList");
@@ -139,6 +274,7 @@ function renderScenarios() {
 }
 
 function startRun(s) {
+  gameRuns.qp++;
   state.scenario = s;
   state.choices = s.steps.map((step) => {
     const options = shuffle([step.correct, ...step.distractors]);
@@ -166,11 +302,14 @@ function playStep() {
   state.timeLeft = STEP_SECONDS;
   updateTimerBar();
   clearInterval(state.timer);
-  state.timer = setInterval(() => {
+  const run = gameRuns.qp;
+  const timerId = setInterval(() => {
+    if (run !== gameRuns.qp) { clearInterval(timerId); return; } // player left this game
     state.timeLeft -= 0.1;
     updateTimerBar();
-    if (state.timeLeft <= 0) { clearInterval(state.timer); handlePick(-1); }
+    if (state.timeLeft <= 0) { clearInterval(timerId); handlePick(-1); }
   }, 100);
+  state.timer = timerId;
 }
 
 function updateTimerBar() {
@@ -202,7 +341,9 @@ function handlePick(oi) {
     flash("bad");
   }
 
+  const run = gameRuns.qp;
   setTimeout(() => {
+    if (run !== gameRuns.qp) return; // player left this game
     state.stepIndex += 1;
     if (state.stepIndex < state.choices.length) playStep();
     else endRun();
@@ -216,33 +357,24 @@ function endRun() {
 }
 
 function saveRun() {
-  if (!db || !state.user) return;
-  const uid = state.user.uid, name = state.user.displayName;
-
-  db.collection("attempts").add({
-    uid, name,
-    date: new Date().toISOString().slice(0, 10),
-    scenario: state.scenario.title,
-    method: state.scenario.method,
-    score: state.runScore,
-    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-  }).catch((err) => console.error("Save attempt failed:", err));
-
-  const playerRef = db.collection("players").doc(uid);
-  db.runTransaction(async (tx) => {
-    const doc = await tx.get(playerRef);
-    const prevXp = doc.exists ? doc.data().totalScore || 0 : 0;
-    const newXp = prevXp + state.runScore;
-    tx.set(playerRef, { name, totalScore: newXp, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
-    const prevLevel = levelFor(prevXp), newLevel = levelFor(newXp);
-    if (newLevel !== prevLevel) {
-      const el = $("#levelupMsg");
+  if (db && state.user) {
+    db.collection("attempts").add({
+      uid: state.user.uid, name: state.user.displayName,
+      date: new Date().toISOString().slice(0, 10),
+      scenario: state.scenario.title, method: state.scenario.method, score: state.runScore,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    }).catch((err) => console.error("Save attempt failed:", err));
+  }
+  awardXp(state.runScore).then((r) => {
+    const el = $("#levelupMsg");
+    if (r && levelOf(r.newXp) > levelOf(r.prevXp)) {
+      const lv = levelOf(r.newXp);
       el.style.display = "block";
-      el.textContent = `LEVEL UP! YOU'RE NOW A ${newLevel.toUpperCase()}`;
+      el.textContent = `LEVEL UP! YOU'RE NOW LEVEL ${lv} — ${levelTitle(lv).toUpperCase()}`;
     } else {
-      $("#levelupMsg").style.display = "none";
+      el.style.display = "none";
     }
-  }).catch((err) => console.error("XP update failed:", err));
+  });
 }
 
 function renderProgress() {
@@ -265,23 +397,38 @@ function renderProgress() {
     .catch((err) => { console.error(err); wrap.innerHTML = '<div class="empty">Could not load your runs right now.</div>'; });
 }
 
+const SAMPLE_PLAYERS = [
+  { id: "s1", name: "Mika", totalScore: 940 }, { id: "s2", name: "Jo", totalScore: 620 },
+  { id: "s3", name: "Ana", totalScore: 310 }, { id: "s4", name: "Ben", totalScore: 120 },
+];
+
+function drawLeaderboard(rows, note) {
+  rows = rows.slice().sort((a, b) => (b.totalScore || 0) - (a.totalScore || 0));
+  let html = '<table><tr><th>#</th><th>Player</th><th>Level</th><th>XP</th></tr>';
+  rows.forEach((r, i) => {
+    const isMe = (state.user && r.id === state.user.uid) || r.id === "me";
+    const xp = r.totalScore || 0, lv = levelOf(xp);
+    html += `<tr class="${isMe ? "me" : ""}"><td class="rank">${String(i + 1).padStart(2, "0")}</td>` +
+      `<td><div class="lbplayer">${avatarHtml(r, 32)}<span>${esc(r.name || "Player")}${isMe ? " (you)" : ""}</span></div></td>` +
+      `<td>LV ${lv} · ${esc(levelTitle(lv))}</td><td>${xp}</td></tr>`;
+  });
+  $("#lbTable").innerHTML = html + "</table>" + (note ? `<p class="protonote">${note}</p>` : "");
+}
+
 function renderLeaderboard() {
   const wrap = $("#lbTable");
-  if (!db) { wrap.innerHTML = '<div class="empty">Not connected.</div>'; return; }
   wrap.innerHTML = '<div class="empty">Loading…</div>';
+  if (!db) { // prototype: you + sample players, so you can see how photos and levels look
+    profileLoad().then((me) => drawLeaderboard([{ ...me, id: "me" }, ...SAMPLE_PLAYERS],
+      "Prototype preview — the other players are samples. On the live site this lists everyone who has signed in."));
+    return;
+  }
   db.collection("players").orderBy("totalScore", "desc").limit(20).get()
     .then((snap) => {
       if (snap.empty) { wrap.innerHTML = '<div class="empty">No scores yet — be the first!</div>'; return; }
-      let html = '<table><tr><th>#</th><th>Player</th><th>XP</th></tr>';
-      let rank = 1;
-      snap.forEach((doc) => {
-        const d = doc.data();
-        const isMe = state.user && doc.id === state.user.uid;
-        html += `<tr class="${isMe ? "me" : ""}"><td class="rank">${String(rank).padStart(2, "0")}</td><td>${d.name || "Player"}${isMe ? " (you)" : ""}</td><td>${d.totalScore} — ${levelFor(d.totalScore)}</td></tr>`;
-        rank++;
-      });
-      html += "</table>";
-      wrap.innerHTML = html;
+      const rows = [];
+      snap.forEach((doc) => rows.push({ id: doc.id, ...doc.data() }));
+      drawLeaderboard(rows, "");
     })
     .catch((err) => { console.error(err); wrap.innerHTML = '<div class="empty">Could not load the leaderboard right now.</div>'; });
 }
@@ -311,12 +458,16 @@ $("#googleBtn").addEventListener("click", signIn);
 $("#signOutBtn").addEventListener("click", signOutUser);
 $("#homeQuickPlay").addEventListener("click", () => { renderScenarios(); showView("pick"); });
 $("#homeTowerDefense").addEventListener("click", () => { tdRenderStart(); showView("towerdefense"); });
+$("#homeStepRush").addEventListener("click", () => { srRenderStart(); showView("steprush"); });
+$("#homeWhack").addEventListener("click", () => { wkRenderStart(); showView("whack"); });
+$("#homeOrderUp").addEventListener("click", () => { ouRenderStart(); showView("orderup"); });
 $$(".backhome").forEach((b) => b.addEventListener("click", () => showView("home")));
 $$("nav button").forEach((b) => {
   b.addEventListener("click", () => {
     const v = b.dataset.view;
     if (v === "progress") renderProgress();
     if (v === "leaderboard") renderLeaderboard();
+    if (v === "profile") renderProfile();
     showView(v);
   });
 });
@@ -329,6 +480,8 @@ else $("#loginScreen").style.display = "flex";
    Self-contained — reuses the same SCENARIOS question data,
    but does not touch any Quick Play functions above.
    ============================================================ */
+// Delayed callbacks for Tower Defense: skipped if the player has left (or restarted) the game.
+const tdLater = (fn, ms) => { const run = gameRuns.td; setTimeout(() => { if (run === gameRuns.td) fn(); }, ms); };
 const td = { level: 1, hp: 100, maxHp: 100, enemyHp: 0, enemyMaxHp: 100, enemiesLeft: 0, enemiesTotal: 0, score: 0, qTimer: null, timeLeft: 0, timeLimit: 60, busy: false };
 const TD_DMG_BEST = 55;   // damage dealt when you pick the best answer
 const TD_DMG_SECOND = 25; // damage dealt when you pick the 2nd-best answer (your request: less damage)
@@ -346,7 +499,7 @@ function tdPool() {
 function tdRenderStart() {
   $("#tdRoot").innerHTML = `
     <div class="td-start">
-      <h2>TOWER DEFENSE</h2>
+      ${iconTile("tower")}<h2>TOWER DEFENSE</h2>
       <p>An enemy spawns and the game freezes. Pick the <b>best</b> sentence for full damage, the <b>2nd-best</b> for a weaker hit, or anything else and it gets a free shot at your tower. Defeat each wave to level up.</p>
       <button class="primary" id="tdStartBtn" style="max-width:280px; margin:0 auto;">START DEFENSE</button>
       <button class="ghost backhome" style="max-width:280px; margin:10px auto 0;">BACK TO MENU</button>
@@ -356,6 +509,7 @@ function tdRenderStart() {
 }
 
 function tdStart() {
+  gameRuns.td++;
   td.level = 1; td.hp = 100; td.maxHp = 100; td.score = 0;
   tdStartLevel();
 }
@@ -377,9 +531,12 @@ function tdRenderGameScreen() {
     </div>
     <div class="td-hpbar"><div class="td-hpfill" id="tdHpFill" style="width:${(td.hp / td.maxHp) * 100}%"></div></div>
     <div class="td-lane">
-      <div class="td-enemy-hpbar"><div class="td-enemy-hpfill" id="tdEnemyHpFill" style="width:100%"></div></div>
       <div class="td-tower">🏰</div>
-      <div class="td-enemy" id="tdEnemy" style="display:none;">👾</div>
+      <div class="td-enemy" id="tdEnemy" style="display:none;">
+        <div class="td-enemy-hpbar"><div class="td-enemy-hpfill" id="tdEnemyHpFill"></div></div>
+        <div class="td-enemy-hptxt" id="tdEnemyHpTxt"></div>
+        <div class="td-enemy-sprite" id="tdEnemySprite">👾</div>
+      </div>
       <div class="td-soldier" id="tdSoldier">💂</div>
     </div>
     <div id="tdOverlayMount"></div>`;
@@ -413,6 +570,8 @@ function tdUpdateScore() {
 function tdUpdateEnemyHpBar() {
   const el = $("#tdEnemyHpFill");
   if (el) el.style.width = Math.max(0, (td.enemyHp / td.enemyMaxHp) * 100) + "%";
+  const txt = $("#tdEnemyHpTxt");
+  if (txt) txt.textContent = `${Math.max(0, td.enemyHp)}/${td.enemyMaxHp}`;
 }
 
 function tdAskQuestion(q) {
@@ -442,11 +601,14 @@ function tdAskQuestion(q) {
   }));
 
   clearInterval(td.qTimer);
-  td.qTimer = setInterval(() => {
+  const run = gameRuns.td;
+  const timerId = setInterval(() => {
+    if (run !== gameRuns.td) { clearInterval(timerId); return; } // player left this game
     td.timeLeft -= 0.1;
     $("#tdTimerFill").style.width = Math.max(0, (td.timeLeft / td.timeLimit) * 100) + "%";
-    if (td.timeLeft <= 0) { clearInterval(td.qTimer); tdAnswer("wrong"); }
+    if (td.timeLeft <= 0) { clearInterval(timerId); tdAnswer("wrong"); }
   }, 100);
+  td.qTimer = timerId;
 }
 
 function tdMove(el, left, ms) {
@@ -471,12 +633,13 @@ function tdAnswer(tier) {
   if (hit) tdMove(soldierEl, "calc(48% + 6px)", 450);
   else if (soldierEl) soldierEl.classList.add("stun");
 
-  setTimeout(() => {
+  tdLater(() => {
     if (hit) {
       const dmg = tier === "best" ? TD_DMG_BEST : TD_DMG_SECOND;
       td.enemyHp = Math.max(0, td.enemyHp - dmg);
       td.score += dmg;
       tdUpdateEnemyHpBar();
+      const sp = $("#tdEnemySprite"); if (sp) { sp.classList.remove("hurt"); void sp.offsetWidth; sp.classList.add("hurt"); }
       tdUpdateScore();
       popup("+" + dmg, tier === "best" ? "good" : "ok");
       flash(tier === "best" ? "good" : "ok");
@@ -485,21 +648,21 @@ function tdAnswer(tier) {
 
       if (td.enemyHp <= 0) {
         td.score += 50; // kill bonus
-        setTimeout(() => sfx("kill"), 250);
-        setTimeout(tdUpdateScore, 300);
+        tdLater(() => sfx("kill"), 250);
+        tdLater(tdUpdateScore, 300);
         if (enemyEl) enemyEl.classList.add("dead");
-        setTimeout(tdEnemyCleared, 400);
+        tdLater(tdEnemyCleared, 400);
       } else {
         tdMove(enemyEl, "8px", 350); // knocked back, still alive
-        setTimeout(tdNextQuestion, 700);
+        tdLater(tdNextQuestion, 700);
       }
     } else {
       popup("MISS", "bad");
       flash("bad");
       sfx("tower");
-      if (towerEl) { towerEl.classList.add("hit"); setTimeout(() => towerEl.classList.remove("hit"), 350); }
+      if (towerEl) { towerEl.classList.add("hit"); tdLater(() => towerEl.classList.remove("hit"), 350); }
       tdMove(enemyEl, "8px", 400);
-      setTimeout(() => { if (soldierEl) soldierEl.classList.remove("stun"); tdEnemyHitTower(); }, 450);
+      tdLater(() => { if (soldierEl) soldierEl.classList.remove("stun"); tdEnemyHitTower(); }, 450);
     }
   }, 470);
 }
@@ -511,7 +674,7 @@ function tdEnemyHitTower() {
   const fill = $("#tdHpFill");
   if (fill) fill.style.width = (td.hp / td.maxHp) * 100 + "%";
   if (td.hp <= 0) { tdGameOver(); return; }
-  setTimeout(tdNextQuestion, 400); // same enemy keeps fighting
+  tdLater(tdNextQuestion, 400); // same enemy keeps fighting
 }
 
 // Called only when an enemy's HP actually reaches 0.
@@ -522,7 +685,7 @@ function tdEnemyCleared() {
   const enemyEl = $("#tdEnemy"); if (enemyEl) enemyEl.style.display = "none";
 
   if (td.enemiesLeft <= 0) { tdLevelComplete(); return; }
-  setTimeout(tdSpawnEnemy, 500);
+  tdLater(tdSpawnEnemy, 500);
 }
 
 function tdLevelComplete() {
@@ -554,25 +717,467 @@ function tdGameOver() {
 }
 
 function tdSaveRun() {
-  if (!db || !state.user) return;
-  const uid = state.user.uid, name = state.user.displayName;
-
-  db.collection("attempts").add({
-    uid, name,
-    date: new Date().toISOString().slice(0, 10),
-    scenario: `Tower Defense — reached Level ${td.level}`,
-    method: "TOWER DEFENSE",
-    score: td.score,
-    createdAt: firebase.firestore.FieldValue.serverTimestamp(),
-  }).catch((err) => console.error("TD save attempt failed:", err));
-
-  const playerRef = db.collection("players").doc(uid);
-  db.runTransaction(async (tx) => {
-    const doc = await tx.get(playerRef);
-    const prevXp = doc.exists ? doc.data().totalScore || 0 : 0;
-    tx.set(playerRef, { name, totalScore: prevXp + td.score, updatedAt: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
-  }).catch((err) => console.error("TD XP update failed:", err));
+  if (db && state.user) {
+    db.collection("attempts").add({
+      uid: state.user.uid, name: state.user.displayName,
+      date: new Date().toISOString().slice(0, 10),
+      scenario: `Tower Defense — reached Level ${td.level}`, method: "TOWER DEFENSE", score: td.score,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    }).catch((err) => console.error("TD save attempt failed:", err));
+  }
+  awardXp(td.score);
 }
+/* ============================================================
+   STEP RUSH — sentences fall; tap the step each one belongs to.
+   Uses the same SCENARIOS data (every "correct" sentence belongs to exactly one step).
+   ============================================================ */
+const sr = { method: "STAR", lives: 3, score: 0, correct: 0, combo: 0, level: 1, fallMs: 9000, left: 0, card: null, last: "", timer: null, busy: false };
+const srLater = (fn, ms) => { const run = gameRuns.sr; setTimeout(() => { if (run === gameRuns.sr) fn(); }, ms); };
+
+function srPool(method) {
+  return SCENARIOS.filter((s) => s.title && s.method === method)
+    .flatMap((s) => s.steps.map((st) => ({ text: st.correct, label: st.label })));
+}
+const srLabels = (method) => (method === "STAR" ? ["Situation", "Task", "Action", "Result"] : ["Point", "Reason", "Example", "Point (restated)"]);
+
+function srRenderStart() {
+  $("#srRoot").innerHTML = `
+    <div class="td-start">
+      ${iconTile("steprush")}<h2>STEP RUSH</h2>
+      <p>Sentences fall from the top. Tap the step each one belongs to before it hits the floor. You have 3 lives, and it gets faster every 5 you sort.</p>
+      <button class="primary" id="srStar" style="max-width:280px; margin:0 auto;">PLAY STAR</button>
+      <button class="primary" id="srPrep" style="max-width:280px; margin:10px auto 0;">PLAY PREP</button>
+      <button class="ghost" id="srBack" style="max-width:280px; margin:10px auto 0;">BACK TO MENU</button>
+    </div>`;
+  $("#srStar").addEventListener("click", () => srStart("STAR"));
+  $("#srPrep").addEventListener("click", () => srStart("PREP"));
+  $("#srBack").addEventListener("click", () => showView("home"));
+}
+
+function srStart(method) {
+  gameRuns.sr++;
+  Object.assign(sr, { method, lives: 3, score: 0, correct: 0, combo: 0, level: 1, fallMs: 9000, card: null, last: "", busy: false });
+  $("#srRoot").innerHTML = `
+    <div class="td-hud">
+      <span class="td-level px">LEVEL <b id="srLevel">1</b></span>
+      <span id="srLives"></span>
+      <span>SCORE: <b id="srScore">0</b></span>
+    </div>
+    <div class="sr-field" id="srField"></div>
+    <div class="sr-combo" id="srCombo"></div>
+    <div class="sr-bins">
+      ${srLabels(method).map((l) => `<button type="button" class="sr-bin" data-label="${esc(l)}"><b>${esc(l)}</b><small>${esc(STEP_HINTS[l])}</small></button>`).join("")}
+    </div>`;
+  $$(".sr-bin").forEach((b) => b.addEventListener("click", () => srAnswer(b.dataset.label)));
+  srUpdateHud();
+  srSpawn();
+}
+
+function srUpdateHud() {
+  $("#srLevel").textContent = sr.level;
+  $("#srScore").textContent = sr.score;
+  $("#srLives").textContent = "❤️".repeat(sr.lives) + "🖤".repeat(3 - sr.lives);
+  $("#srCombo").textContent = sr.combo > 1 ? `COMBO x${sr.combo}` : "";
+}
+
+function srSpawn() {
+  if (sr.lives <= 0) return;
+  const pool = srPool(sr.method);
+  let pick = pool[Math.floor(Math.random() * pool.length)];
+  for (let i = 0; i < 6 && pool.length > 1 && pick.text === sr.last; i++) pick = pool[Math.floor(Math.random() * pool.length)];
+  sr.card = pick; sr.last = pick.text; sr.busy = false; sr.left = sr.fallMs;
+
+  const field = $("#srField");
+  field.innerHTML = `<div class="sr-card" id="srCard">${esc(pick.text)}</div>`;
+  const el = $("#srCard");
+  void el.offsetWidth;
+  el.style.transition = `transform ${sr.fallMs}ms linear`;
+  el.style.transform = `translateY(${Math.max(0, field.clientHeight - el.offsetHeight - 8)}px)`;
+
+  clearInterval(sr.timer);
+  const run = gameRuns.sr;
+  const id = setInterval(() => {
+    if (run !== gameRuns.sr) { clearInterval(id); return; } // player left this game
+    sr.left -= 100;
+    if (sr.left <= 0) { clearInterval(id); srMiss(); }
+  }, 100);
+  sr.timer = id;
+}
+
+function srReveal() {
+  const b = [...$$(".sr-bin")].find((x) => x.dataset.label === sr.card.label);
+  if (b) { b.classList.add("right"); setTimeout(() => b.classList.remove("right"), 800); }
+}
+
+function srAnswer(label) {
+  if (sr.busy || !sr.card) return;
+  sr.busy = true;
+  clearInterval(sr.timer);
+  const el = $("#srCard");
+  if (label === sr.card.label) {
+    sr.correct += 1; sr.combo += 1;
+    const bonus = Math.round((sr.left / sr.fallMs) * 15);
+    const pts = Math.round((20 + bonus) * (1 + Math.min(sr.combo - 1, 4) * 0.25));
+    sr.score += pts;
+    popup("+" + pts, "good"); flash("good"); sfx("ding");
+    if (el) el.classList.add("sr-ok");
+    if (sr.correct % 5 === 0) {
+      sr.level += 1; sr.fallMs = Math.max(3500, sr.fallMs - 700);
+      sfx("levelup"); srLater(() => popup("SPEED UP!", "ok"), 350);
+    }
+    srUpdateHud();
+    srLater(srSpawn, 500);
+  } else {
+    popup("WRONG STEP", "bad"); flash("bad"); sfx("miss");
+    if (el) el.classList.add("sr-bad");
+    srReveal();
+    srLoseLife();
+  }
+}
+
+function srMiss() {
+  if (sr.busy) return;
+  sr.busy = true;
+  popup("TOO SLOW", "bad"); flash("bad"); sfx("miss");
+  const el = $("#srCard"); if (el) el.classList.add("sr-bad");
+  srReveal();
+  srLoseLife();
+}
+
+function srLoseLife() {
+  sr.combo = 0; sr.lives -= 1;
+  srUpdateHud();
+  if (sr.lives <= 0) srLater(srGameOver, 900);
+  else srLater(srSpawn, 900);
+}
+
+function srGameOver() {
+  clearInterval(sr.timer);
+  sfx("gameover");
+  srSave();
+  $("#srRoot").innerHTML = `
+    <div class="td-over">
+      <h2>GAME OVER</h2>
+      <p>${esc(sr.method)} · Level ${sr.level} · ${sr.correct} sorted · Score ${sr.score}</p>
+      <button class="primary" id="srRetry" style="max-width:280px; margin:0 auto;">PLAY AGAIN</button>
+      <button class="ghost" id="srBack2" style="max-width:280px; margin:10px auto 0;">BACK TO MENU</button>
+    </div>`;
+  $("#srRetry").addEventListener("click", srRenderStart);
+  $("#srBack2").addEventListener("click", () => showView("home"));
+}
+
+function srSave() {
+  if (db && state.user) {
+    db.collection("attempts").add({
+      uid: state.user.uid, name: state.user.displayName,
+      date: new Date().toISOString().slice(0, 10),
+      scenario: `Step Rush (${sr.method}) — reached Level ${sr.level}`, method: "STEP RUSH", score: sr.score,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    }).catch((err) => console.error("SR save attempt failed:", err));
+  }
+  awardXp(sr.score);
+}
+
+/* ============================================================
+   WHACK-A-STEP — sentences pop up like moles; tap only the ones that belong to the target step.
+   Reuses srPool / srLabels (every "correct" sentence belongs to exactly one step).
+   ============================================================ */
+const WK_HOLES = 6;
+const wk = { method: "STAR", total: 45, time: 45, score: 0, hits: 0, taps: 0, combo: 0, bestCombo: 0, streak: 0,
+             target: "", holes: [], nextIn: 0, spawnMs: 1100, stayMs: 3200, pool: [], timer: null };
+const wkLater = (fn, ms) => { const run = gameRuns.wk; setTimeout(() => { if (run === gameRuns.wk) fn(); }, ms); };
+
+function wkRenderStart() {
+  $("#wkRoot").innerHTML = `
+    <div class="td-start">
+      ${iconTile("whack")}<h2>WHACK-A-STEP</h2>
+      <p>A target step is shown at the top. Sentences pop up — tap only the ones that belong to that step. Wrong taps cost points, and the target changes every 3 hits. You have 45 seconds.</p>
+      <button class="primary" id="wkStar" style="max-width:280px; margin:0 auto;">PLAY STAR</button>
+      <button class="primary" id="wkPrep" style="max-width:280px; margin:10px auto 0;">PLAY PREP</button>
+      <button class="ghost" id="wkBack" style="max-width:280px; margin:10px auto 0;">BACK TO MENU</button>
+    </div>`;
+  $("#wkStar").addEventListener("click", () => wkStart("STAR"));
+  $("#wkPrep").addEventListener("click", () => wkStart("PREP"));
+  $("#wkBack").addEventListener("click", () => showView("home"));
+}
+
+function wkStart(method) {
+  gameRuns.wk++;
+  Object.assign(wk, { method, time: wk.total, score: 0, hits: 0, taps: 0, combo: 0, bestCombo: 0, streak: 0, target: "",
+    holes: new Array(WK_HOLES).fill(null), nextIn: 300, spawnMs: 1100, stayMs: 3200, pool: srPool(method) });
+  $("#wkRoot").innerHTML = `
+    <div class="td-hud">
+      <span class="td-level px">WHACK</span>
+      <span id="wkCombo"></span>
+      <span>SCORE: <b id="wkScore">0</b></span>
+    </div>
+    <div class="timerbar"><div class="timerbar-fill" id="wkTimerFill"></div></div>
+    <div class="wk-target"><span class="px" style="font-size:9px; color:var(--magenta);">TAP SENTENCES THAT ARE THE</span><b id="wkTarget"></b><small id="wkHint"></small></div>
+    <div class="wk-grid">
+      ${Array.from({ length: WK_HOLES }, (_, i) => `<button type="button" class="wk-hole" data-i="${i}"><div class="wk-mole" id="wkMole${i}"></div></button>`).join("")}
+    </div>`;
+  $$(".wk-hole").forEach((b) => b.addEventListener("click", () => wkHit(Number(b.dataset.i))));
+  wkNewTarget();
+  wkUpdateHud();
+  clearInterval(wk.timer);
+  const run = gameRuns.wk;
+  const id = setInterval(() => { if (run !== gameRuns.wk) { clearInterval(id); return; } wkTick(); }, 100);
+  wk.timer = id;
+}
+
+function wkNewTarget() {
+  const labels = srLabels(wk.method).filter((l) => l !== wk.target);
+  wk.target = labels[Math.floor(Math.random() * labels.length)];
+  wk.holes.forEach((m, i) => wkRetract(i, false)); // clear the board so old targets don't become traps
+  const t = $("#wkTarget"); if (t) t.textContent = wk.target.toUpperCase();
+  const h = $("#wkHint"); if (h) h.textContent = STEP_HINTS[wk.target];
+}
+
+function wkUpdateHud() {
+  const s = $("#wkScore"); if (s) s.textContent = wk.score;
+  const c = $("#wkCombo"); if (c) c.textContent = wk.combo > 1 ? `COMBO x${wk.combo}` : "";
+}
+
+function wkTick() {
+  wk.time -= 0.1;
+  const f = $("#wkTimerFill"); if (f) f.style.width = Math.max(0, (wk.time / wk.total) * 100) + "%";
+  wk.nextIn -= 100;
+  if (wk.nextIn <= 0) { wkSpawn(); wk.nextIn = wk.spawnMs; }
+  wk.holes.forEach((m, i) => { if (m) { m.left -= 100; if (m.left <= 0) wkRetract(i, true); } });
+  if (wk.time <= 0) wkEnd();
+}
+
+function wkSpawn() {
+  const free = wk.holes.map((m, i) => (m ? -1 : i)).filter((i) => i >= 0);
+  if (!free.length) return;
+  const i = free[Math.floor(Math.random() * free.length)];
+  const hasTarget = wk.holes.some((m) => m && m.label === wk.target);
+  const wantTarget = !hasTarget || Math.random() < 0.45;
+  const src = wk.pool.filter((p) => (p.label === wk.target) === wantTarget && !wk.holes.some((m) => m && m.text === p.text));
+  if (!src.length) return;
+  const p = src[Math.floor(Math.random() * src.length)];
+  wk.holes[i] = { text: p.text, label: p.label, left: wk.stayMs, max: wk.stayMs };
+  const el = $(`#wkMole${i}`);
+  if (el) { el.textContent = p.text; el.className = "wk-mole up"; }
+}
+
+function wkRetract(i, escaped) {
+  const m = wk.holes[i];
+  if (!m) return;
+  wk.holes[i] = null;
+  const el = $(`#wkMole${i}`); if (el) el.className = "wk-mole";
+  if (escaped && m.label === wk.target) { wk.combo = 0; wkUpdateHud(); } // let a target get away → combo breaks
+}
+
+function wkHit(i) {
+  const m = wk.holes[i];
+  if (!m) return;
+  wk.taps += 1;
+  const el = $(`#wkMole${i}`);
+  wk.holes[i] = null;
+  if (m.label === wk.target) {
+    wk.hits += 1; wk.combo += 1; wk.streak += 1;
+    wk.bestCombo = Math.max(wk.bestCombo, wk.combo);
+    const bonus = Math.round((m.left / m.max) * 10);
+    const pts = Math.round((20 + bonus) * (1 + Math.min(wk.combo - 1, 4) * 0.25));
+    wk.score += pts;
+    popup("+" + pts, "good"); flash("good"); sfx("ding");
+    if (el) el.className = "wk-mole up hit";
+    wk.spawnMs = Math.max(550, wk.spawnMs - 40);
+    wk.stayMs = Math.max(1800, wk.stayMs - 60);
+    if (wk.streak % 3 === 0) { wkLater(() => { wkNewTarget(); popup("NEW TARGET", "ok"); sfx("levelup"); }, 260); }
+  } else {
+    wk.combo = 0; wk.score = Math.max(0, wk.score - 10);
+    popup("-10", "bad"); flash("bad"); sfx("miss");
+    if (el) el.className = "wk-mole up bad";
+  }
+  wkLater(() => { const e = $(`#wkMole${i}`); if (e && !wk.holes[i]) e.className = "wk-mole"; }, 220);
+  wkUpdateHud();
+}
+
+function wkEnd() {
+  clearInterval(wk.timer);
+  sfx("gameover");
+  const acc = wk.taps ? Math.round((wk.hits / wk.taps) * 100) : 0;
+  wkSave(acc);
+  $("#wkRoot").innerHTML = `
+    <div class="td-over">
+      <h2>TIME'S UP</h2>
+      <p>${esc(wk.method)} · Score ${wk.score} · Accuracy ${acc}% (${wk.hits}/${wk.taps}) · Best combo ${wk.bestCombo}</p>
+      <button class="primary" id="wkRetry" style="max-width:280px; margin:0 auto;">PLAY AGAIN</button>
+      <button class="ghost" id="wkBack2" style="max-width:280px; margin:10px auto 0;">BACK TO MENU</button>
+    </div>`;
+  $("#wkRetry").addEventListener("click", wkRenderStart);
+  $("#wkBack2").addEventListener("click", () => showView("home"));
+}
+
+function wkSave(acc) {
+  if (db && state.user) {
+    db.collection("attempts").add({
+      uid: state.user.uid, name: state.user.displayName,
+      date: new Date().toISOString().slice(0, 10),
+      scenario: `Whack-a-Step (${wk.method}) — ${acc}% accuracy`, method: "WHACK-A-STEP", score: wk.score,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    }).catch((err) => console.error("WK save attempt failed:", err));
+  }
+  awardXp(wk.score);
+}
+
+/* ============================================================
+   ORDER UP — a scrambled answer: tap the sentences in the right order against the clock.
+   Different skill from the other games (sequencing a whole answer, not classifying one sentence).
+   From the 3rd answer on, a decoy sentence (a vague/off-topic distractor) is mixed in.
+   ============================================================ */
+const ou = { total: 60, time: 60, score: 0, done: 0, taps: 0, good: 0, combo: 0, bestCombo: 0, scn: null, next: 0, cards: [], last: -1, busy: false, timer: null };
+const ouLater = (fn, ms) => { const run = gameRuns.ou; setTimeout(() => { if (run === gameRuns.ou) fn(); }, ms); };
+
+function ouRenderStart() {
+  $("#ouRoot").innerHTML = `
+    <div class="td-start">
+      ${iconTile("order")}<h2>ORDER UP</h2>
+      <p>A full answer arrives scrambled. Tap the sentences in the right order to build it — each slot tells you which step comes next. Wrong taps cost 3 seconds, every finished answer adds 6, and decoy sentences sneak in later. You start with 60 seconds.</p>
+      <button class="primary" id="ouPlay" style="max-width:280px; margin:0 auto;">PLAY</button>
+      <button class="ghost" id="ouBack" style="max-width:280px; margin:10px auto 0;">BACK TO MENU</button>
+    </div>`;
+  $("#ouPlay").addEventListener("click", ouStart);
+  $("#ouBack").addEventListener("click", () => showView("home"));
+}
+
+function ouStart() {
+  gameRuns.ou++;
+  Object.assign(ou, { time: ou.total, score: 0, done: 0, taps: 0, good: 0, combo: 0, bestCombo: 0, last: -1, busy: false });
+  $("#ouRoot").innerHTML = `
+    <div class="td-hud">
+      <span class="td-level px">ORDER UP</span>
+      <span id="ouTime"></span>
+      <span>SCORE: <b id="ouScore">0</b></span>
+    </div>
+    <div class="timerbar"><div class="timerbar-fill" id="ouTimerFill"></div></div>
+    <div class="sr-combo" id="ouCombo"></div>
+    <div class="ou-prompt" id="ouPrompt"></div>
+    <div class="ou-slots" id="ouSlots"></div>
+    <div class="ou-cards" id="ouCards"></div>`;
+  ouNewAnswer();
+  ouUpdateHud();
+  clearInterval(ou.timer);
+  const run = gameRuns.ou;
+  const id = setInterval(() => { if (run !== gameRuns.ou) { clearInterval(id); return; } ou.time -= 0.1; ouUpdateHud(); if (ou.time <= 0) ouEnd(); }, 100);
+  ou.timer = id;
+}
+
+function ouUpdateHud() {
+  const t = $("#ouTime"); if (t) t.textContent = Math.max(0, Math.ceil(ou.time)) + "s";
+  const f = $("#ouTimerFill"); if (f) f.style.width = Math.max(0, Math.min(100, (ou.time / ou.total) * 100)) + "%";
+  const s = $("#ouScore"); if (s) s.textContent = ou.score;
+  const c = $("#ouCombo"); if (c) c.textContent = ou.combo > 1 ? `COMBO x${ou.combo}` : "";
+}
+
+function ouNewAnswer() {
+  const pool = SCENARIOS.filter((s) => s.title);
+  let i = Math.floor(Math.random() * pool.length);
+  if (pool.length > 1 && i === ou.last) i = (i + 1) % pool.length;
+  ou.last = i; ou.scn = pool[i]; ou.next = 0; ou.busy = false;
+
+  const cards = ou.scn.steps.map((st, idx) => ({ text: st.correct, order: idx, used: false }));
+  if (ou.done >= 2) { // decoy: a vague or off-topic sentence that belongs nowhere
+    const st = ou.scn.steps[Math.floor(Math.random() * ou.scn.steps.length)];
+    const text = st.distractors[1 + Math.floor(Math.random() * 2)];
+    if (text) cards.push({ text, order: -1, used: false });
+  }
+  let sh = shuffle(cards);
+  for (let t = 0; t < 6 && sh.filter((c) => c.order >= 0).every((c, k) => c.order === k); t++) sh = shuffle(cards); // never hand over a solved answer
+  ou.cards = sh;
+
+  $("#ouPrompt").innerHTML = `<span class="pill">${esc(ou.scn.method)}</span>${esc(ou.scn.prompt)}`;
+  $("#ouCards").innerHTML = ou.cards.map((c, k) => `<button type="button" class="ou-card" data-k="${k}">${esc(c.text)}</button>`).join("");
+  $$(".ou-card").forEach((b) => b.addEventListener("click", () => ouTap(Number(b.dataset.k))));
+  ouRenderSlots();
+}
+
+function ouRenderSlots() {
+  $("#ouSlots").innerHTML = ou.scn.steps.map((st, idx) => {
+    if (idx < ou.next) return `<div class="ou-slot done"><b>${idx + 1} · ${esc(st.label).toUpperCase()}</b>${esc(st.correct)}</div>`;
+    return `<div class="ou-slot${idx === ou.next ? " cur" : ""}"><b>${idx + 1} · ${esc(st.label).toUpperCase()}</b><small>${esc(STEP_HINTS[st.label] || "")}</small></div>`;
+  }).join("");
+}
+
+function ouTap(k) {
+  const c = ou.cards[k];
+  if (ou.busy || !c || c.used) return;
+  const el = document.querySelector(`.ou-card[data-k="${k}"]`);
+  ou.taps += 1;
+  if (c.order === ou.next) {
+    c.used = true; ou.good += 1; ou.combo += 1; ou.bestCombo = Math.max(ou.bestCombo, ou.combo);
+    const pts = Math.round(15 * (1 + Math.min(ou.combo - 1, 4) * 0.25));
+    ou.score += pts;
+    popup("+" + pts, "good"); sfx("ding");
+    if (el) el.classList.add("used");
+    ou.next += 1;
+    ouRenderSlots();
+    if (ou.next >= ou.scn.steps.length) { // answer complete
+      ou.busy = true; ou.done += 1; ou.score += 40; ou.time = Math.min(90, ou.time + 6);
+      ouLater(() => { popup("COMPLETE! +40 +6s", "ok"); sfx("levelup"); }, 250);
+      ouLater(ouNewAnswer, 900);
+    }
+  } else {
+    ou.combo = 0; ou.time = Math.max(0, ou.time - 3);
+    popup("-3s", "bad"); flash("bad"); sfx("miss");
+    if (el) { el.classList.add("bad"); ouLater(() => el.classList.remove("bad"), 400); }
+  }
+  ouUpdateHud();
+  if (ou.time <= 0) ouEnd();
+}
+
+function ouEnd() {
+  clearInterval(ou.timer);
+  sfx("gameover");
+  const acc = ou.taps ? Math.round((ou.good / ou.taps) * 100) : 0;
+  ouSave(acc);
+  $("#ouRoot").innerHTML = `
+    <div class="td-over">
+      <h2>TIME'S UP</h2>
+      <p>Score ${ou.score} · Answers completed ${ou.done} · Accuracy ${acc}% (${ou.good}/${ou.taps}) · Best combo ${ou.bestCombo}</p>
+      <button class="primary" id="ouRetry" style="max-width:280px; margin:0 auto;">PLAY AGAIN</button>
+      <button class="ghost" id="ouBack2" style="max-width:280px; margin:10px auto 0;">BACK TO MENU</button>
+    </div>`;
+  $("#ouRetry").addEventListener("click", ouRenderStart);
+  $("#ouBack2").addEventListener("click", () => showView("home"));
+}
+
+function ouSave(acc) {
+  if (db && state.user) {
+    db.collection("attempts").add({
+      uid: state.user.uid, name: state.user.displayName,
+      date: new Date().toISOString().slice(0, 10),
+      scenario: `Order Up — ${ou.done} answers, ${acc}% accuracy`, method: "ORDER UP", score: ou.score,
+      createdAt: firebase.firestore.FieldValue.serverTimestamp(),
+    }).catch((err) => console.error("OU save attempt failed:", err));
+  }
+  awardXp(ou.score);
+}
+
+/* ============================================================
+   ICONS — inline SVG so they look identical on every device.
+   Home cards use <div class="gicon" data-icon="key">; start screens call iconTile("key").
+   ============================================================ */
+const svgIcon = (inner) => `<svg viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
+const GAME_ICONS = {
+  quick:    { c: "--cyan",    svg: svgIcon('<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12.5z"/>') },
+  steprush: { c: "--magenta", svg: svgIcon('<rect x="5" y="2.5" width="14" height="8" rx="2"/><path d="M12 14v7M8.5 17.5 12 21l3.5-3.5"/>') },
+  whack:    { c: "--yellow",  svg: svgIcon('<circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="2.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>') },
+  order:    { c: "--green",   svg: svgIcon('<path d="M3 21h6v-6h6V9h6V3"/>') },
+  tower:    { c: "--red",     svg: svgIcon('<path d="M3 21V8h3v3h3V8h6v3h3V8h3v13z"/><path d="M10 21v-4.5a2 2 0 0 1 4 0V21"/>') },
+  star:     { c: "--yellow",  svg: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>' },
+};
+function iconTile(key) {
+  const g = GAME_ICONS[key];
+  return `<div class="gicon big" style="--c:var(${g.c})">${g.svg}</div>`;
+}
+$$("[data-icon]").forEach((el) => {
+  const g = GAME_ICONS[el.dataset.icon];
+  if (g) { el.style.setProperty("--c", `var(${g.c})`); el.innerHTML = g.svg; }
+});
+
 
 /* ============================================================
    AUDIO — synthesized with the Web Audio API (no sound files).
@@ -645,16 +1250,66 @@ function sfx(name) {
 
 const BGM_LEAD = [440,0,523,0,659,523,0,440, 392,0,494,0,587,494,0,392, 349,0,440,0,523,440,0,349, 330,0,392,0,494,392,330,0];
 const BGM_BASS = [110,0,110,0,110,0,110,0, 98,0,98,0,98,0,98,0, 87,0,87,0,87,0,87,0, 82,0,82,0,98,0,82,0];
+const BGM_STEP = 0.26; // seconds per note
+let bgmNext = 0;       // audio-clock time of the next note to schedule
+
+// Music has its own volume bus (soft low-pass) so it can fade in/out and sits under the sound effects.
+function musicBus() {
+  if (!audio.bus) {
+    const c = audio.ctx;
+    audio.bus = c.createGain();
+    audio.bus.gain.value = 0.0001;
+    const lp = c.createBiquadFilter();
+    lp.type = "lowpass"; lp.frequency.value = 1800;
+    audio.bus.connect(lp); lp.connect(c.destination);
+  }
+  return audio.bus;
+}
+
+function bgmNote(freq, dur, type, vol, at) {
+  const c = audio.ctx, o = c.createOscillator(), g = c.createGain();
+  o.type = type; o.frequency.value = freq;
+  g.gain.setValueAtTime(0.0001, at);
+  g.gain.linearRampToValueAtTime(vol, at + 0.02);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+  o.connect(g); g.connect(musicBus());
+  o.start(at); o.stop(at + dur + 0.02);
+}
+
+// Look-ahead scheduler: notes are placed on the audio clock a fraction of a second early,
+// so timing stays tight even if the page's timers wobble.
+function bgmSchedule() {
+  const c = audio.ctx;
+  if (!c || c.state !== "running") return;                     // wait until the browser has really unlocked audio
+  if (bgmNext < c.currentTime) bgmNext = c.currentTime + 0.05; // fell behind (tab slept): re-sync instead of bursting
+  while (bgmNext < c.currentTime + 0.35) {
+    const i = audio.step++ % BGM_LEAD.length;
+    if (BGM_LEAD[i]) bgmNote(BGM_LEAD[i], 0.22, "square", 0.03, bgmNext);
+    if (BGM_BASS[i]) bgmNote(BGM_BASS[i], 0.26, "triangle", 0.055, bgmNext);
+    bgmNext += BGM_STEP;
+  }
+}
 
 function musicStart() {
   if (!audio.musicOn || audio.musicTimer || !audioInit()) return;
-  audio.musicTimer = setInterval(() => {
-    const i = audio.step++ % BGM_LEAD.length;
-    if (BGM_LEAD[i]) tone(BGM_LEAD[i], 0.2, "square", 0.022);
-    if (BGM_BASS[i]) tone(BGM_BASS[i], 0.24, "triangle", 0.045);
-  }, 230);
+  const bus = musicBus();
+  bus.gain.cancelScheduledValues(audio.ctx.currentTime);
+  bus.gain.setTargetAtTime(1, audio.ctx.currentTime, 0.3); // fade in
+  bgmNext = audio.ctx.currentTime + 0.1;
+  audio.musicTimer = setInterval(bgmSchedule, 80);
 }
-function musicStop() { clearInterval(audio.musicTimer); audio.musicTimer = null; }
+
+function musicStop() {
+  clearInterval(audio.musicTimer);
+  audio.musicTimer = null;
+  if (audio.ctx && audio.bus) audio.bus.gain.setTargetAtTime(0.0001, audio.ctx.currentTime, 0.1); // fade out
+}
+
+// Don't keep playing while the tab is hidden.
+document.addEventListener("visibilitychange", () => {
+  if (document.hidden) musicStop();
+  else if (audio.ctx && audio.musicOn) musicStart();
+});
 
 function audioRefreshLabels() {
   const m = $("#musicBtn"), s = $("#sfxBtn");
@@ -683,3 +1338,4 @@ function audioSetup() {
   document.addEventListener("click", musicStart, { once: true });
 }
 audioSetup();
+
