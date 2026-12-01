@@ -99,12 +99,6 @@ function avatarHtml(p, size) {
   return `<div class="avatar ph" style="width:${size}px;height:${size}px;font-size:${Math.round(size / 2.3)}px">${initial}</div>`;
 }
 
-/* ============================================================
-   PROFILE + XP storage
-   Signed in → Firestore players/{uid}.  No Firebase (prototype) → this device only.
-   Photos are shrunk to a 128px square and stored as a small data URL
-   (no Firebase Storage needed).
-   ============================================================ */
 const LOCAL_PROFILE_KEY = "starprep_profile";
 function localProfile() { try { return JSON.parse(localStorage.getItem(LOCAL_PROFILE_KEY) || "{}"); } catch (e) { return {}; } }
 function saveLocalProfile(p) { try { localStorage.setItem(LOCAL_PROFILE_KEY, JSON.stringify(p)); } catch (e) {} }
@@ -404,15 +398,43 @@ const SAMPLE_PLAYERS = [
 
 function drawLeaderboard(rows, note) {
   rows = rows.slice().sort((a, b) => (b.totalScore || 0) - (a.totalScore || 0));
-  let html = '<table><tr><th>#</th><th>Player</th><th>Level</th><th>XP</th></tr>';
-  rows.forEach((r, i) => {
-    const isMe = (state.user && r.id === state.user.uid) || r.id === "me";
-    const xp = r.totalScore || 0, lv = levelOf(xp);
-    html += `<tr class="${isMe ? "me" : ""}"><td class="rank">${String(i + 1).padStart(2, "0")}</td>` +
-      `<td><div class="lbplayer">${avatarHtml(r, 32)}<span>${esc(r.name || "Player")}${isMe ? " (you)" : ""}</span></div></td>` +
-      `<td>LV ${lv} · ${esc(levelTitle(lv))}</td><td>${xp}</td></tr>`;
-  });
-  $("#lbTable").innerHTML = html + "</table>" + (note ? `<p class="protonote">${note}</p>` : "");
+  const top3 = rows.slice(0, 3);
+  const rest = rows.slice(3);
+  let html = "";
+  if (top3.length) {
+    html += '<div class="podium">';
+    // Render order: 2nd, 1st, 3rd so the winner sits in the middle.
+    const order = [1, 0, 2];
+    order.forEach((idx) => {
+      const r = top3[idx];
+      if (!r) return;
+      const pos = idx + 1;
+      const isMe = (state.user && r.id === state.user.uid) || r.id === "me";
+      const xp = r.totalScore || 0, lv = levelOf(xp);
+      html += `<div class="podium-item podium-${pos}${isMe ? " me" : ""}">` +
+        `<div class="podium-rank">#${pos}</div>` +
+        `<div class="podium-avatar">${avatarHtml(r, pos === 1 ? 88 : 64)}</div>` +
+        `<div class="podium-name">${esc(r.name || "Player")}${isMe ? " (you)" : ""}</div>` +
+        `<div class="podium-level">LV ${lv} · ${esc(levelTitle(lv))}</div>` +
+        `<div class="podium-xp">${xp} XP</div>` +
+        `<div class="podium-block"></div>` +
+        `</div>`;
+    });
+    html += '</div>';
+  }
+  if (rest.length) {
+    html += '<table class="lb-rest"><tr><th>#</th><th>Player</th><th>Level</th><th>XP</th></tr>';
+    rest.forEach((r, i) => {
+      const isMe = (state.user && r.id === state.user.uid) || r.id === "me";
+      const xp = r.totalScore || 0, lv = levelOf(xp);
+      html += `<tr class="${isMe ? "me" : ""}"><td class="rank">${String(i + 4).padStart(2, "0")}</td>` +
+        `<td><div class="lbplayer">${avatarHtml(r, 44)}<span>${esc(r.name || "Player")}${isMe ? " (you)" : ""}</span></div></td>` +
+        `<td>LV ${lv} · ${esc(levelTitle(lv))}</td><td>${xp}</td></tr>`;
+    });
+    html += "</table>";
+  }
+  if (!rows.length) html += '<div class="empty">No scores yet — be the first!</div>';
+  $("#lbTable").innerHTML = html + (note ? `<p class="protonote">${note}</p>` : "");
 }
 
 function renderLeaderboard() {
@@ -475,12 +497,6 @@ $$("nav button").forEach((b) => {
 if (auth) auth.onAuthStateChanged(onAuthChange);
 else $("#loginScreen").style.display = "flex";
 
-/* ============================================================
-   TOWER DEFENSE MODE
-   Self-contained — reuses the same SCENARIOS question data,
-   but does not touch any Quick Play functions above.
-   ============================================================ */
-// Delayed callbacks for Tower Defense: skipped if the player has left (or restarted) the game.
 const tdLater = (fn, ms) => { const run = gameRuns.td; setTimeout(() => { if (run === gameRuns.td) fn(); }, ms); };
 const td = { level: 1, hp: 100, maxHp: 100, enemyHp: 0, enemyMaxHp: 100, enemiesLeft: 0, enemiesTotal: 0, score: 0, qTimer: null, timeLeft: 0, timeLimit: 60, busy: false };
 const TD_DMG_BEST = 55;   // damage dealt when you pick the best answer
@@ -727,10 +743,7 @@ function tdSaveRun() {
   }
   awardXp(td.score);
 }
-/* ============================================================
-   STEP RUSH — sentences fall; tap the step each one belongs to.
-   Uses the same SCENARIOS data (every "correct" sentence belongs to exactly one step).
-   ============================================================ */
+
 const sr = { method: "STAR", lives: 3, score: 0, correct: 0, combo: 0, level: 1, fallMs: 9000, left: 0, card: null, last: "", timer: null, busy: false };
 const srLater = (fn, ms) => { const run = gameRuns.sr; setTimeout(() => { if (run === gameRuns.sr) fn(); }, ms); };
 
@@ -878,10 +891,6 @@ function srSave() {
   awardXp(sr.score);
 }
 
-/* ============================================================
-   WHACK-A-STEP — sentences pop up like moles; tap only the ones that belong to the target step.
-   Reuses srPool / srLabels (every "correct" sentence belongs to exactly one step).
-   ============================================================ */
 const WK_HOLES = 6;
 const wk = { method: "STAR", total: 45, time: 45, score: 0, hits: 0, taps: 0, combo: 0, bestCombo: 0, streak: 0,
              target: "", holes: [], nextIn: 0, spawnMs: 1100, stayMs: 3200, pool: [], timer: null };
@@ -1023,11 +1032,6 @@ function wkSave(acc) {
   awardXp(wk.score);
 }
 
-/* ============================================================
-   ORDER UP — a scrambled answer: tap the sentences in the right order against the clock.
-   Different skill from the other games (sequencing a whole answer, not classifying one sentence).
-   From the 3rd answer on, a decoy sentence (a vague/off-topic distractor) is mixed in.
-   ============================================================ */
 const ou = { total: 60, time: 60, score: 0, done: 0, taps: 0, good: 0, combo: 0, bestCombo: 0, scn: null, next: 0, cards: [], last: -1, busy: false, timer: null };
 const ouLater = (fn, ms) => { const run = gameRuns.ou; setTimeout(() => { if (run === gameRuns.ou) fn(); }, ms); };
 
@@ -1156,10 +1160,6 @@ function ouSave(acc) {
   awardXp(ou.score);
 }
 
-/* ============================================================
-   ICONS — inline SVG so they look identical on every device.
-   Home cards use <div class="gicon" data-icon="key">; start screens call iconTile("key").
-   ============================================================ */
 const svgIcon = (inner) => `<svg viewBox="0 0 24 24" aria-hidden="true">${inner}</svg>`;
 const GAME_ICONS = {
   quick:    { c: "--cyan",    svg: svgIcon('<path d="M13 2 4.5 13.5H11L10 22l8.5-11.5H12.5z"/>') },
@@ -1178,11 +1178,6 @@ $$("[data-icon]").forEach((el) => {
   if (g) { el.style.setProperty("--c", `var(${g.c})`); el.innerHTML = g.svg; }
 });
 
-
-/* ============================================================
-   AUDIO — synthesized with the Web Audio API (no sound files).
-   Music and SFX can be switched off separately; the choice is remembered.
-   ============================================================ */
 const audio = { ctx: null, sfxOn: true, musicOn: true, musicTimer: null, step: 0 };
 try {
   const saved = JSON.parse(localStorage.getItem("starprep_audio") || "{}");
@@ -1248,61 +1243,23 @@ function sfx(name) {
   if (SFX[name]) SFX[name]();
 }
 
-const BGM_LEAD = [440,0,523,0,659,523,0,440, 392,0,494,0,587,494,0,392, 349,0,440,0,523,440,0,349, 330,0,392,0,494,392,330,0];
-const BGM_BASS = [110,0,110,0,110,0,110,0, 98,0,98,0,98,0,98,0, 87,0,87,0,87,0,87,0, 82,0,82,0,98,0,82,0];
-const BGM_STEP = 0.26; // seconds per note
-let bgmNext = 0;       // audio-clock time of the next note to schedule
+const BGM_SRC = "music.mp3"; // <-- put your music file here (mp3/ogg/wav), same folder as index.html
+const bgm = new Audio(BGM_SRC);
+bgm.loop = true;
+bgm.volume = 0.35;
+bgm.preload = "auto";
 
-// Music has its own volume bus (soft low-pass) so it can fade in/out and sits under the sound effects.
-function musicBus() {
-  if (!audio.bus) {
-    const c = audio.ctx;
-    audio.bus = c.createGain();
-    audio.bus.gain.value = 0.0001;
-    const lp = c.createBiquadFilter();
-    lp.type = "lowpass"; lp.frequency.value = 1800;
-    audio.bus.connect(lp); lp.connect(c.destination);
-  }
-  return audio.bus;
-}
-
-function bgmNote(freq, dur, type, vol, at) {
-  const c = audio.ctx, o = c.createOscillator(), g = c.createGain();
-  o.type = type; o.frequency.value = freq;
-  g.gain.setValueAtTime(0.0001, at);
-  g.gain.linearRampToValueAtTime(vol, at + 0.02);
-  g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
-  o.connect(g); g.connect(musicBus());
-  o.start(at); o.stop(at + dur + 0.02);
-}
-
-// Look-ahead scheduler: notes are placed on the audio clock a fraction of a second early,
-// so timing stays tight even if the page's timers wobble.
-function bgmSchedule() {
-  const c = audio.ctx;
-  if (!c || c.state !== "running") return;                     // wait until the browser has really unlocked audio
-  if (bgmNext < c.currentTime) bgmNext = c.currentTime + 0.05; // fell behind (tab slept): re-sync instead of bursting
-  while (bgmNext < c.currentTime + 0.35) {
-    const i = audio.step++ % BGM_LEAD.length;
-    if (BGM_LEAD[i]) bgmNote(BGM_LEAD[i], 0.22, "square", 0.03, bgmNext);
-    if (BGM_BASS[i]) bgmNote(BGM_BASS[i], 0.26, "triangle", 0.055, bgmNext);
-    bgmNext += BGM_STEP;
-  }
-}
-
+// Music is now a real audio file played on loop (instead of synthesized notes).
 function musicStart() {
-  if (!audio.musicOn || audio.musicTimer || !audioInit()) return;
-  const bus = musicBus();
-  bus.gain.cancelScheduledValues(audio.ctx.currentTime);
-  bus.gain.setTargetAtTime(1, audio.ctx.currentTime, 0.3); // fade in
-  bgmNext = audio.ctx.currentTime + 0.1;
-  audio.musicTimer = setInterval(bgmSchedule, 80);
+  if (!audio.musicOn) return;
+  const p = bgm.play();
+  if (p && typeof p.catch === "function") {
+    p.catch(() => { /* autoplay blocked or file missing — will retry on next click */ });
+  }
 }
 
 function musicStop() {
-  clearInterval(audio.musicTimer);
-  audio.musicTimer = null;
-  if (audio.ctx && audio.bus) audio.bus.gain.setTargetAtTime(0.0001, audio.ctx.currentTime, 0.1); // fade out
+  bgm.pause();
 }
 
 // Don't keep playing while the tab is hidden.
