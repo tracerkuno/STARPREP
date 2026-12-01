@@ -2013,3 +2013,430 @@ body {
 #previewViewport.mobile #app table { min-width: 420px; }
 #previewViewport.mobile #app #progTable,
 #previewViewport.mobile #app #lbTable { max-width: 100%; overflow-x: auto; }
+
+/* ===== Footer ===== */
+.site-footer {
+  margin-top: 40px;
+  padding: 24px 0 12px;
+  border-top: 1px solid rgba(57, 255, 20, .15);
+  color: var(--dim);
+  font-size: 12px;
+}
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+}
+.footer-inner a {
+  color: var(--dim);
+  text-decoration: none;
+  transition: color .18s ease;
+}
+.footer-inner a:hover {
+  color: var(--phosphor);
+}
+.footer-sep {
+  opacity: .5;
+}
+@media (max-width: 700px) {
+  .site-footer {
+    margin-top: 24px;
+    padding: 18px 0 8px;
+  }
+  .footer-inner {
+    font-size: 11px;
+    gap: 8px 10px;
+  }
+}
+
+/* ==========================================================
+   RETRO ARCADE CABINET THEME
+   Visual-only overrides. Structure and JS untouched.
+   ========================================================== */
+
+:root {
+  --bg: #0a0612;
+  --bg2: #140a22;
+  --line: #2a1f3d;
+  --cyan: #39ff14;
+  --magenta: #ff2e88;
+  --yellow: #ffb000;
+  --green: #39ff14;
+  --red: #ff3b5c;
+  --ink: #e8f0e8;
+  --dim: #8a7fa0;
+  --amber: #ffb000;
+  --phosphor: #39ff14;
+  --crt-amber: #ffb000;
+  --cabinet-magenta: #ff2e88;
+}
+
+html {
+  background: var(--bg);
+}
+
+body {
+  background:
+    radial-gradient(ellipse at 50% 0%, rgba(57, 255, 20, .06), transparent 40%),
+    radial-gradient(ellipse at 80% 100%, rgba(255, 46, 136, .05), transparent 45%),
+    var(--bg);
+  color: var(--ink);
+  position: relative;
+}
+
+/* Subtle CRT scanlines across the whole cabinet */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9999;
+  background: repeating-linear-gradient(
+    0deg,
+    rgba(255, 255, 255, .028) 0px,
+    rgba(255, 255, 255, .028) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  mix-blend-mode: overlay;
+  opacity: .55;
+}
+
+/* Vignette for CRT feel */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 9998;
+  background: radial-gradient(ellipse at center, transparent 55%, rgba(0,0,0,.55) 100%);
+}
+
+/* Header / nav cabinet bar */
+header {
+  border-bottom: 1px solid rgba(57, 255, 20, .18);
+  background: linear-gradient(180deg, rgba(20, 10, 34, .9), rgba(10, 6, 18, .6));
+}
+
+header h1 {
+  color: var(--phosphor);
+  text-shadow: 0 0 10px rgba(57, 255, 20, .55), 0 0 24px rgba(57, 255, 20, .2);
+  letter-spacing: 2px;
+}
+
+nav {
+  border-bottom: 1px solid rgba(57, 255, 20, .12);
+}
+
+nav button {
+  color: var(--dim);
+  border: 1px solid transparent;
+  background: transparent;
+}
+
+nav button:hover {
+  color: var(--ink);
+  background: rgba(57, 255, 20, .06);
+  border-color: rgba(57, 255, 20, .25);
+}
+
+nav button.active {
+  color: #0a0612;
+  background: var(--phosphor);
+  border-color: var(--phosphor);
+  box-shadow: 0 0 18px rgba(57, 255, 20, .35);
+  text-shadow: none;
+}
+
+/* Cards */
+.scn {
+  border: 1px solid rgba(57, 255, 20, .22);
+  background: linear-gradient(145deg, rgba(20, 10, 34, .95), rgba(10, 6, 18, .95));
+  box-shadow: 0 8px 24px rgba(0,0,0,.35), inset 0 1px rgba(57,255,20,.05);
+}
+
+.scn:hover {
+  border-color: var(--phosphor);
+  box-shadow: 0 12px 32px rgba(0,0,0,.4), 0 0 22px rgba(57,255,20,.12);
+}
+
+.scn h3 {
+  color: var(--ink);
+}
+
+.scn .tag {
+  color: var(--dim);
+}
+
+.gicon {
+  background: rgba(5, 3, 12, .8);
+  border-color: var(--phosphor);
+  color: var(--phosphor);
+  box-shadow: 0 0 14px -3px rgba(57,255,20,.4), inset 0 0 12px -6px rgba(57,255,20,.25);
+}
+
+.scn.game:hover .gicon {
+  transform: scale(1.08) rotate(-4deg);
+}
+
+.pill {
+  background: rgba(255, 46, 136, .22);
+  color: #ffc0dd;
+  border: 1px solid rgba(255, 46, 136, .4);
+}
+
+/* Login screen */
+#loginScreen.login-wrap {
+  border-color: rgba(57, 255, 20, .35);
+  background:
+    radial-gradient(circle at 82% 20%, rgba(255, 46, 136, .16), transparent 28%),
+    radial-gradient(circle at 90% 82%, rgba(57, 255, 20, .14), transparent 30%),
+    linear-gradient(135deg, rgba(20, 10, 34, .98), rgba(10, 6, 18, .96) 68%);
+}
+
+#loginScreen.login-wrap::before {
+  color: var(--phosphor);
+}
+
+#loginScreen.login-wrap h1 {
+  color: var(--phosphor);
+  text-shadow: 0 0 20px rgba(57,255,20,.4);
+}
+
+#loginScreen.login-wrap p {
+  color: #b8c1e8;
+}
+
+#loginScreen .gbtn {
+  background: #f4f6fc;
+  color: #0a0612;
+  border: 1px solid rgba(57,255,20,.3);
+}
+
+/* Game HUD */
+.hud {
+  color: var(--dim);
+}
+
+.hud .combo {
+  color: var(--crt-amber);
+  text-shadow: 0 0 10px rgba(255, 176, 0, .4);
+  font-family: "VT323", monospace;
+  font-size: 1.4em;
+}
+
+.timerbar {
+  background: rgba(42, 31, 61, .8);
+  border: 1px solid rgba(57,255,20,.2);
+}
+
+.timerbar-fill {
+  background: linear-gradient(90deg, var(--phosphor), var(--crt-amber), var(--red));
+  box-shadow: 0 0 10px rgba(57,255,20,.4);
+}
+
+.qstep .stepno {
+  color: var(--cabinet-magenta);
+  text-shadow: 0 0 8px rgba(255,46,136,.4);
+}
+
+.qstep .stepprompt {
+  color: var(--dim);
+}
+
+.choice {
+  border: 1px solid rgba(57,255,20,.2);
+  background: rgba(20, 10, 34, .85);
+  color: var(--ink);
+}
+
+.choice:hover:not([disabled]) {
+  border-color: var(--phosphor);
+  background: rgba(57,255,20,.06);
+  box-shadow: 0 0 14px -4px rgba(57,255,20,.3);
+  transform: translateY(-2px);
+}
+
+.choice.correct {
+  border-color: var(--phosphor);
+  background: rgba(57,255,20,.12);
+  box-shadow: 0 0 18px -4px rgba(57,255,20,.4);
+}
+
+.choice.wrong {
+  border-color: var(--red);
+  background: rgba(255,59,92,.12);
+}
+
+/* Results */
+.score-num {
+  color: var(--crt-amber);
+  text-shadow: 0 0 18px rgba(255,176,0,.5), 0 0 36px rgba(255,176,0,.2);
+  font-family: "VT323", monospace;
+  font-size: clamp(48px, 8vw, 72px);
+}
+
+.score-label {
+  color: var(--dim);
+}
+
+.levelup {
+  color: var(--cabinet-magenta);
+  text-shadow: 0 0 12px rgba(255,46,136,.4);
+}
+
+button.primary {
+  background: var(--phosphor);
+  color: #0a0612;
+  border: 1px solid var(--phosphor);
+  box-shadow: 0 0 16px rgba(57,255,20,.3);
+  font-family: "Press Start 2P", monospace;
+}
+
+button.primary:hover {
+  box-shadow: 0 0 24px rgba(57,255,20,.5);
+  transform: translateY(-2px);
+}
+
+button.ghost {
+  border: 1px solid rgba(57,255,20,.3);
+  color: var(--dim);
+  background: rgba(20,10,34,.6);
+}
+
+button.ghost:hover {
+  color: var(--phosphor);
+  border-color: var(--phosphor);
+  background: rgba(57,255,20,.06);
+}
+
+/* Tables */
+#progTable, #lbTable {
+  border: 1px solid rgba(57,255,20,.18);
+  background: rgba(14, 8, 24, .7);
+}
+
+th {
+  color: var(--dim);
+}
+
+tr.me td {
+  color: var(--crt-amber);
+}
+
+td.rank {
+  color: var(--cabinet-magenta);
+}
+
+/* Mini-games surfaces */
+.td-start, .td-over {
+  border: 1px solid rgba(57,255,20,.18);
+  background: rgba(14, 8, 24, .75);
+}
+
+.td-start h2, .td-over h2 {
+  color: var(--phosphor);
+  text-shadow: 0 0 10px rgba(57,255,20,.4);
+}
+
+.td-hpfill {
+  background: linear-gradient(90deg, var(--red), var(--crt-amber), var(--phosphor));
+}
+
+.td-lane, .sr-field {
+  border-color: rgba(57,255,20,.25);
+  background: rgba(10, 6, 18, .9);
+}
+
+.sr-card, .ou-card, .wk-mole {
+  border-color: var(--phosphor);
+  background: rgba(20, 10, 34, .9);
+}
+
+.sr-bin {
+  border-color: rgba(57,255,20,.25);
+  background: rgba(20, 10, 34, .85);
+}
+
+.sr-bin b {
+  color: var(--phosphor);
+}
+
+.wk-hole {
+  background: #080412;
+  border-color: rgba(57,255,20,.25);
+}
+
+.ou-slot {
+  border-color: rgba(57,255,20,.25);
+  background: rgba(20,10,34,.85);
+}
+
+.ou-slot.cur {
+  border-color: var(--crt-amber);
+  box-shadow: 0 0 12px -4px var(--crt-amber);
+}
+
+.ou-slot.done {
+  border-color: var(--phosphor);
+  background: rgba(57,255,20,.1);
+}
+
+.ou-slot.done b {
+  color: var(--phosphor);
+}
+
+/* Profile */
+.prof-card {
+  border: 1px solid rgba(57,255,20,.18);
+  background: rgba(14, 8, 24, .75);
+}
+
+.prof-name {
+  color: var(--ink);
+}
+
+.prof-level {
+  color: var(--cabinet-magenta);
+}
+
+.xpfill {
+  background: linear-gradient(90deg, var(--phosphor), var(--cabinet-magenta));
+}
+
+.pbtn {
+  border-color: rgba(57,255,20,.25);
+  color: var(--dim);
+  background: rgba(20,10,34,.6);
+}
+
+.pbtn:hover {
+  border-color: var(--phosphor);
+  color: var(--phosphor);
+  background: rgba(57,255,20,.06);
+}
+
+/* warn banner */
+.warn {
+  background: rgba(255, 176, 0, .12);
+  border: 1px solid var(--crt-amber);
+  color: var(--crt-amber);
+}
+
+/* Respect reduced motion (already handled, keep) */
+
+/* Mobile: ensure scanlines don't block interaction (pointer-events none) and keep tap targets */
+@media (max-width: 700px) {
+  body::before {
+    opacity: .35;
+  }
+  .score-num {
+    font-size: clamp(32px, 9vw, 46px);
+  }
+  .hud .combo {
+    font-size: 1.25em;
+  }
+}
