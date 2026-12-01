@@ -403,7 +403,7 @@ function drawLeaderboard(rows, note) {
   let html = "";
   if (top3.length) {
     html += '<div class="podium">';
-    // Render order: 2nd, 1st, 3rd so the winner sits in the middle.
+    
     const order = [1, 0, 2];
     order.forEach((idx) => {
       const r = top3[idx];
